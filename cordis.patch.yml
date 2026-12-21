@@ -1,0 +1,11 @@
+[
+  {
+    "insert": [
+      {
+        "id": "dsh-builtin-file-editor:editor",
+        "name": "dsh-builtin-file-editor",
+        "config": {}
+      }
+    ]
+  }
+]
