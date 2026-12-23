@@ -1,11 +1,13 @@
 {
   "meta": {
     "title": "Built-in File Editor",
-    "description": "Click Edit in a file preview to edit an existing UTF-8 workspace file (up to 4 MiB). Changes are written only on Save; stale files, permission denials, and invalid JSON block the write."
+    "description": "Edit existing UTF-8 workspace files (up to 4 MiB). Open the Markdown source editor from the preview toolbar or the file tree’s context menu. Changes are written only on Save; stale files, permission denials, and invalid JSON block the write."
   },
   "editor": {
     "title": "File editor",
     "edit": "Edit",
+    "editSource": "Edit source",
+    "editMarkdown": "Edit Markdown source",
     "openFailed": "Could not open the editor. Try again in the current conversation.",
     "save": "Save",
     "reload": "Reload file",
@@ -18,6 +20,7 @@
     "dirty": "Unsaved changes",
     "clean": "Only Save writes to disk. Closing the tab discards unsaved changes.",
     "text": "File contents",
+    "markdownSource": "Markdown source",
     "mixed": "This file mixes line endings. Saving edits will use the first line ending throughout.",
     "conflict": "The file was changed, replaced, or deleted outside the editor. It was not overwritten. Copy your draft if needed, then reload.",
     "json": "Invalid JSON. Correct the syntax before saving.",

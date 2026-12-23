@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
     const route = __EDITOR_ROUTE__.slice(1);
     const maxFile = 4 * 1024 * 1024;
     const knownBinary = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|gif|webp|avif|ico|bmp|tiff?|mp[34]|webm|mov|wav|zip|rar|7z|gz|woff2?|ttf|exe|dll|bin)$/i;
+    const isMarkdown = (path) => typeof path === 'string' && /\.(?:md|markdown)$/i.test(path);
     const baseName = (path) => path?.split(/[\\/]/).at(-1);
     const button = {
       border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6,
@@ -40,21 +41,29 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function openEditor(sidebar, sessionId, path) {
+      if (sidebar.mounted.getSnapshot() !== sessionId) throw new Error('Editor session is no longer open');
+      // The workspace tree and preview can spell the same Windows path with different separators.
+      const normalized = /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replaceAll('\\', '/') : path;
+      sidebar.openContent(kind, { path: normalized }, { key: normalized, destination: 'sidebar' });
+    }
+
     function PreviewAction({ absolutePath, sessionId, t, sidebar }) {
       const [failed, setFailed] = useState(false);
       if (typeof absolutePath !== 'string' || knownBinary.test(absolutePath)) return null;
+      const markdown = isMarkdown(absolutePath);
+      const label = t(markdown ? 'editMarkdown' : 'edit');
       const open = () => {
         try {
-          if (sidebar.mounted.getSnapshot() !== sessionId) { setFailed(true); return; }
-          sidebar.openContent(kind, { path: absolutePath }, { key: absolutePath, destination: 'sidebar' });
+          openEditor(sidebar, sessionId, absolutePath);
           setFailed(false);
         } catch {
           setFailed(true);
         }
       };
       return h('span', { style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } },
-        h('button', { type: 'button', title: t('edit'), onClick: open,
-          style: { ...button, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'transparent', background: 'transparent', minHeight: 26, padding: '2px 5px' } }, h(Pencil), t('edit')),
+        h('button', { type: 'button', title: label, 'aria-label': label, onClick: open,
+          style: { ...button, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'transparent', background: 'transparent', minHeight: 26, padding: '2px 5px' } }, h(Pencil), markdown ? t('editSource') : label),
         failed && h('span', { role: 'alert', style: { position: 'absolute', zIndex: 1, top: '100%', right: 0, width: 180, color: errorColor, background: 'var(--dsw-alias-bg-overlay)', padding: 7, ...wrap } }, t('openFailed')));
     }
 
@@ -154,7 +163,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: button, onClick: () => { setConfirm(false); void run('read'); } }, t('discard')),
             h('button', { type: 'button', style: button, onClick: () => setConfirm(false) }, t('cancel')))),
         source && h('textarea', {
-          'aria-label': t('text'), value: draft, spellCheck: false, autoComplete: 'off', autoCapitalize: 'off', wrap: 'off',
+          'aria-label': t(isMarkdown(path) ? 'markdownSource' : 'text'), value: draft, spellCheck: false, autoComplete: 'off', autoCapitalize: 'off', wrap: 'off',
           readOnly: busy !== null || readOnly || confirm, maxLength: maxFile,
           onChange: (event) => {
             setDraft(event.target.value);
@@ -173,6 +182,16 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, dicts));
         const t = ctx.locale.bind(ns);
+        ctx.inject(['contextMenus'], (child) => {
+          child.effect(() => child.contextMenus.register({
+            id: kind, target: 'file', order: 30,
+            resolve: ({ path, sessionId }) => {
+              if (!isMarkdown(path) || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path) || ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return [];
+              return [{ id: kind, label: t('editMarkdown'), failureLabel: t('openFailed'),
+                run: () => openEditor(ctx.sidebarRight, sessionId, path) }];
+            },
+          }));
+        });
         ctx.effect(() => {
           const disposeType = ctx.sidebarRightTabs.register({ id: kind, kind, keepMounted: true, title: () => t('title') });
           const disposeBody = register(ctx, 'sidebar.right.pane.tab', { key: kind }, Editor);

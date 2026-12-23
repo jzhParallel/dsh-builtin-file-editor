@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { resolve, relative, isAbsolute } from 'node:path';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { apply, fileOperation } from './index.js';
 
 const original = Buffer.from(JSON.stringify({ activities: [
@@ -12,7 +14,7 @@ const root = resolve('fixture-workspace');
 const path = resolve(root, 'example.json');
 const input = { action: 'read', sessionId: 'example-session', path };
 
-function mock(initial = original) {
+function mock(initial = original, fixturePath = path) {
   let bytes = Buffer.from(initial);
   let version = 1;
   let mode = 'workspace-write';
@@ -37,10 +39,10 @@ function mock(initial = original) {
           const delta = relative(parent.targetKey, target.targetKey);
           return !delta.startsWith('..') && !isAbsolute(delta);
         },
-        stat: async ({ targetKey }) => targetKey === path && present ? { type: 'file', version: `v${version}` } : undefined,
+        stat: async ({ targetKey }) => targetKey === fixturePath && present ? { type: 'file', version: `v${version}` } : undefined,
         readBytes: async () => bytes,
         writeBytes: async (target, data, expected, writeSignal, policy) => {
-          assert.equal(target.targetKey, path);
+          assert.equal(target.targetKey, fixturePath);
           assert.equal(policy.mode, 'workspace-write');
           assert.equal(policy.workspaceRoot, root);
           assert.equal(expected.kind, 'replaceIfVersion');
@@ -79,6 +81,70 @@ test('reading does not mutate the fixture; a valid JSON edit saves', async () =>
   assert.notEqual((await save(state, result.version, edited)).version, result.version);
   assert.equal(JSON.parse(state.bytes().toString()).activities[0].title, parsed.activities[0].title);
   assert.equal(state.writes(), 1);
+});
+
+test('Markdown source can be edited, saved and reopened without JSON validation', async () => {
+  for (const filename of ['说明.md', 'notes.MARKDOWN']) {
+    const markdownPath = resolve(root, filename);
+    const file = { ...input, path: markdownPath };
+    const source = '# 标题\n\n- [ ] 项目\n\n```json\n{"incomplete":\n```\n';
+    const rawBytes = (text) => Buffer.from('\uFEFF' + text.replaceAll('\n', '\r\n'));
+    const state = mock(rawBytes(source), markdownPath);
+    const opened = await fileOperation(state.ctx, file, signal);
+    assert.equal(opened.json, false);
+    assert.equal(opened.text, source);
+    assert.equal(opened.writable, true);
+    assert.equal(state.writes(), 0);
+    const text = opened.text.replace('[ ]', '[x]');
+    const saved = await fileOperation(state.ctx, { ...file, action: 'save', version: opened.version, text }, signal);
+    assert.notEqual(saved.version, opened.version);
+    assert.deepEqual(state.bytes(), rawBytes(text));
+    assert.equal((await fileOperation(state.ctx, file, signal)).text, text);
+  }
+});
+
+test('the Markdown file menu opens the same editor and does not act on a switched session', () => {
+  let contribution;
+  let plugin;
+  let mounted = 'current';
+  const opens = [];
+  const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  runInNewContext(source, { window: { __ModuleLoader__: { load({ factory }) { plugin = factory(() => ({})); } } } });
+  const disposers = [];
+  const contextMenus = { register(value) { contribution = value; return () => { contribution = undefined; }; } };
+  const effect = (install) => disposers.push(install());
+  plugin.apply({
+    effect,
+    inject(deps, apply) { assert.equal(deps.join(','), 'contextMenus'); apply({ effect, contextMenus }); },
+    locale: { register: () => () => {}, bind: () => (key) => key },
+    slots: { inject: () => () => {} },
+    sidebarRightTabs: { register: () => () => {} },
+    sidebarRight: {
+      mounted: { getSnapshot: () => mounted }, openContent: (...args) => opens.push(args),
+      openTabs: { getSnapshot: () => [] },
+    },
+  });
+  assert.equal(contribution.target, 'file');
+  const file = { path: 'C:\\workspace\\README.MD', sessionId: mounted };
+  for (const path of ['relative.md', 'C:relative.md', '/workspace/notes.txt']) {
+    assert.equal(contribution.resolve({ ...file, path }).length, 0);
+  }
+  const [action] = contribution.resolve(file);
+  assert.equal(action.label, 'editMarkdown');
+  action.run();
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0][0], 'dsh-builtin-file-editor:editor');
+  assert.equal(opens[0][1].path, 'C:/workspace/README.MD');
+  assert.equal(opens[0][2].key, 'C:/workspace/README.MD');
+  assert.equal(opens[0][2].destination, 'sidebar');
+  contribution.resolve({ ...file, path: 'C:/workspace/README.MD' })[0].run();
+  assert.deepEqual(opens[0], opens[1]);
+  mounted = 'different';
+  assert.equal(contribution.resolve(file).length, 0);
+  assert.throws(() => action.run(), /session is no longer open/);
+  assert.equal(opens.length, 2);
+  for (const dispose of disposers.reverse()) dispose();
+  assert.equal(contribution, undefined);
 });
 
 test('invalid JSON, stale revisions, removed files, and last-moment conflicts do not publish', async () => {

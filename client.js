@@ -6,10 +6,11 @@ window.__ModuleLoader__.load({
     const { createElement: h, useEffect, useRef, useState } = React;
     const ns = "dsh-builtin-file-editor";
     const kind = `${ns}:editor`;
-    const dicts = {"en":{"title":"File editor","edit":"Edit","openFailed":"Could not open the editor. Try again in the current conversation.","save":"Save","reload":"Reload file","discard":"Discard changes and reload","cancel":"Cancel","discardPrompt":"Discard the unsaved changes in this editor?","loading":"Reading file…","saving":"Saving…","saved":"Saved","dirty":"Unsaved changes","clean":"Only Save writes to disk. Closing the tab discards unsaved changes.","text":"File contents","mixed":"This file mixes line endings. Saving edits will use the first line ending throughout.","conflict":"The file was changed, replaced, or deleted outside the editor. It was not overwritten. Copy your draft if needed, then reload.","json":"Invalid JSON. Correct the syntax before saving.","readonly":"This workspace is currently read-only.","permission":"Current permissions do not allow this file operation.","outside":"Only files inside the current workspace can be edited.","session":"The current conversation’s workspace or write policy could not be verified.","missing":"The file no longer exists or is not a regular file.","size":"This editor can open and save files up to 4 MiB.","encoding":"This editor only supports UTF-8 text files.","invalid":"Could not identify the file. Open it again from the preview.","failed":"The file operation failed. If you just tried to save, reload to verify what is on disk."},"zh":{"title":"文件编辑","edit":"编辑","openFailed":"无法打开编辑标签页。请在当前对话中重试。","save":"保存","reload":"重新读取","discard":"放弃修改并重新读取","cancel":"取消","discardPrompt":"要放弃此编辑器内的未保存修改吗？","loading":"正在读取文件…","saving":"正在保存…","saved":"已保存","dirty":"有未保存的修改","clean":"只有点击「保存」才会写回文件。关闭标签页将丢弃未保存的修改。","text":"文件内容","mixed":"此文件混用了换行符；保存修改时会统一使用首处换行符的格式。","conflict":"文件已在外部修改、替换或删除，未覆盖。可先复制草稿，再重新读取。","json":"JSON 格式不合法，未保存。请修正后重试。","readonly":"当前工作区策略为只读。","permission":"当前权限不允许此文件操作。","outside":"只能编辑当前工作区内的文件。","session":"无法确认当前对话的工作区或写入策略。","missing":"文件已不存在或不是普通文件。","size":"文件超过 4 MiB，无法在此编辑器中打开或保存。","encoding":"仅支持 UTF-8 文本文件。","invalid":"无法识别当前文件，请从预览重新打开。","failed":"文件操作失败。请重试；如果刚刚尝试保存，请先重新读取以确认磁盘内容。"}};
+    const dicts = {"en":{"title":"File editor","edit":"Edit","editSource":"Edit source","editMarkdown":"Edit Markdown source","openFailed":"Could not open the editor. Try again in the current conversation.","save":"Save","reload":"Reload file","discard":"Discard changes and reload","cancel":"Cancel","discardPrompt":"Discard the unsaved changes in this editor?","loading":"Reading file…","saving":"Saving…","saved":"Saved","dirty":"Unsaved changes","clean":"Only Save writes to disk. Closing the tab discards unsaved changes.","text":"File contents","markdownSource":"Markdown source","mixed":"This file mixes line endings. Saving edits will use the first line ending throughout.","conflict":"The file was changed, replaced, or deleted outside the editor. It was not overwritten. Copy your draft if needed, then reload.","json":"Invalid JSON. Correct the syntax before saving.","readonly":"This workspace is currently read-only.","permission":"Current permissions do not allow this file operation.","outside":"Only files inside the current workspace can be edited.","session":"The current conversation’s workspace or write policy could not be verified.","missing":"The file no longer exists or is not a regular file.","size":"This editor can open and save files up to 4 MiB.","encoding":"This editor only supports UTF-8 text files.","invalid":"Could not identify the file. Open it again from the preview.","failed":"The file operation failed. If you just tried to save, reload to verify what is on disk."},"zh":{"title":"文件编辑","edit":"编辑","editSource":"编辑源码","editMarkdown":"编辑 Markdown 源码","openFailed":"无法打开编辑标签页。请在当前对话中重试。","save":"保存","reload":"重新读取","discard":"放弃修改并重新读取","cancel":"取消","discardPrompt":"要放弃此编辑器内的未保存修改吗？","loading":"正在读取文件…","saving":"正在保存…","saved":"已保存","dirty":"有未保存的修改","clean":"只有点击「保存」才会写回文件。关闭标签页将丢弃未保存的修改。","text":"文件内容","markdownSource":"Markdown 源码","mixed":"此文件混用了换行符；保存修改时会统一使用首处换行符的格式。","conflict":"文件已在外部修改、替换或删除，未覆盖。可先复制草稿，再重新读取。","json":"JSON 格式不合法，未保存。请修正后重试。","readonly":"当前工作区策略为只读。","permission":"当前权限不允许此文件操作。","outside":"只能编辑当前工作区内的文件。","session":"无法确认当前对话的工作区或写入策略。","missing":"文件已不存在或不是普通文件。","size":"文件超过 4 MiB，无法在此编辑器中打开或保存。","encoding":"仅支持 UTF-8 文本文件。","invalid":"无法识别当前文件，请从预览重新打开。","failed":"文件操作失败。请重试；如果刚刚尝试保存，请先重新读取以确认磁盘内容。"}};
     const route = "/workspace-file-editor/dsh-builtin-file-editor".slice(1);
     const maxFile = 4 * 1024 * 1024;
     const knownBinary = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|gif|webp|avif|ico|bmp|tiff?|mp[34]|webm|mov|wav|zip|rar|7z|gz|woff2?|ttf|exe|dll|bin)$/i;
+    const isMarkdown = (path) => typeof path === 'string' && /\.(?:md|markdown)$/i.test(path);
     const baseName = (path) => path?.split(/[\\/]/).at(-1);
     const button = {
       border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6,
@@ -41,21 +42,29 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function openEditor(sidebar, sessionId, path) {
+      if (sidebar.mounted.getSnapshot() !== sessionId) throw new Error('Editor session is no longer open');
+      // The workspace tree and preview can spell the same Windows path with different separators.
+      const normalized = /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replaceAll('\\', '/') : path;
+      sidebar.openContent(kind, { path: normalized }, { key: normalized, destination: 'sidebar' });
+    }
+
     function PreviewAction({ absolutePath, sessionId, t, sidebar }) {
       const [failed, setFailed] = useState(false);
       if (typeof absolutePath !== 'string' || knownBinary.test(absolutePath)) return null;
+      const markdown = isMarkdown(absolutePath);
+      const label = t(markdown ? 'editMarkdown' : 'edit');
       const open = () => {
         try {
-          if (sidebar.mounted.getSnapshot() !== sessionId) { setFailed(true); return; }
-          sidebar.openContent(kind, { path: absolutePath }, { key: absolutePath, destination: 'sidebar' });
+          openEditor(sidebar, sessionId, absolutePath);
           setFailed(false);
         } catch {
           setFailed(true);
         }
       };
       return h('span', { style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } },
-        h('button', { type: 'button', title: t('edit'), onClick: open,
-          style: { ...button, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'transparent', background: 'transparent', minHeight: 26, padding: '2px 5px' } }, h(Pencil), t('edit')),
+        h('button', { type: 'button', title: label, 'aria-label': label, onClick: open,
+          style: { ...button, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'transparent', background: 'transparent', minHeight: 26, padding: '2px 5px' } }, h(Pencil), markdown ? t('editSource') : label),
         failed && h('span', { role: 'alert', style: { position: 'absolute', zIndex: 1, top: '100%', right: 0, width: 180, color: errorColor, background: 'var(--dsw-alias-bg-overlay)', padding: 7, ...wrap } }, t('openFailed')));
     }
 
@@ -155,7 +164,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: button, onClick: () => { setConfirm(false); void run('read'); } }, t('discard')),
             h('button', { type: 'button', style: button, onClick: () => setConfirm(false) }, t('cancel')))),
         source && h('textarea', {
-          'aria-label': t('text'), value: draft, spellCheck: false, autoComplete: 'off', autoCapitalize: 'off', wrap: 'off',
+          'aria-label': t(isMarkdown(path) ? 'markdownSource' : 'text'), value: draft, spellCheck: false, autoComplete: 'off', autoCapitalize: 'off', wrap: 'off',
           readOnly: busy !== null || readOnly || confirm, maxLength: maxFile,
           onChange: (event) => {
             setDraft(event.target.value);
@@ -174,6 +183,16 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, dicts));
         const t = ctx.locale.bind(ns);
+        ctx.inject(['contextMenus'], (child) => {
+          child.effect(() => child.contextMenus.register({
+            id: kind, target: 'file', order: 30,
+            resolve: ({ path, sessionId }) => {
+              if (!isMarkdown(path) || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path) || ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return [];
+              return [{ id: kind, label: t('editMarkdown'), failureLabel: t('openFailed'),
+                run: () => openEditor(ctx.sidebarRight, sessionId, path) }];
+            },
+          }));
+        });
         ctx.effect(() => {
           const disposeType = ctx.sidebarRightTabs.register({ id: kind, kind, keepMounted: true, title: () => t('title') });
           const disposeBody = register(ctx, 'sidebar.right.pane.tab', { key: kind }, Editor);
